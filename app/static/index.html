@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PatchPilot · Autonomous Bug-Fixing Agent</title>
+<style>
+:root{--bg:#0d1117;--p:#161b22;--line:#30363d;--tx:#e6edf3;--mu:#8b949e;--ok:#3fb950;--bad:#f85149;--acc:#a371f7;--y:#d29922}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 24px;border-bottom:1px solid var(--line)}
+.logo{font-weight:800;font-size:20px}.logo b{color:var(--acc)}
+.pill{font-size:12px;padding:3px 10px;border:1px solid var(--line);border-radius:20px;color:var(--mu)}
+select,button{font:inherit;color:var(--tx);background:var(--p);border:1px solid var(--line);border-radius:8px;padding:7px 12px}
+.go{background:var(--acc);border:0;font-weight:700;cursor:pointer;color:#fff}.go:disabled{opacity:.5}
+main{display:grid;grid-template-columns:1.1fr .9fr;gap:16px;padding:16px 24px}
+.card{background:var(--p);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:16px}
+h3{margin:0 0 10px;font-size:14px;color:var(--mu);text-transform:uppercase;letter-spacing:.06em}
+.steps{display:flex;gap:8px;margin-bottom:16px}.st{flex:1;text-align:center;padding:9px;border:1px solid var(--line);border-radius:10px;color:var(--mu);font-size:12px}
+.st.on{border-color:var(--acc);color:var(--tx);box-shadow:0 0 0 1px var(--acc)}.st.done{border-color:var(--ok);color:var(--ok)}
+.kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.kpi div{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:10px}.kpi b{font-size:22px;display:block}.kpi span{color:var(--mu);font-size:12px}
+pre.code{margin:0;font:12.5px/1.55 Consolas,monospace;overflow:auto;max-height:430px}
+.ln{display:block;padding:0 8px;white-space:pre}.ln i{color:var(--mu);display:inline-block;width:34px;font-style:normal}
+.fail{color:var(--bad)}.pass{color:var(--ok)}
+.ev{font-size:13px;padding:5px 0;border-bottom:1px dashed var(--line)}.ev code{color:var(--acc)}
+.feed{max-height:360px;overflow:auto}
+.diff .add{background:#12261e;color:#7ee787}.diff .del{background:#2d1618;color:#ffa198}.diff .hd{color:var(--mu)}
+.tabs{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}.tab{font-size:12px;padding:4px 10px;border-radius:6px;cursor:pointer;border:1px solid var(--line)}.tab.on{border-color:var(--acc)}
+.mu{color:var(--mu);font-size:12px}
+</style></head><body>
+<header><div class="logo">🛠️ Patch<b>Pilot</b></div><span class="pill">autonomous bug-fixing agent</span><span class="pill" id="model"></span>
+<div style="margin-left:auto;display:flex;gap:8px"><select id="proj"></select><label class="pill" style="cursor:pointer">⬆ upload .zip<input type="file" id="zip" accept=".zip" hidden></label><button class="go" id="go">Find &amp; fix bugs ▶</button></div></header>
+<main>
+<div>
+  <div class="steps" id="steps"><div class="st">1 · Observe<br>run tests</div><div class="st">2 · Localise<br>Ochiai SBFL</div><div class="st">3 · Hypothesise<br>LLM + search</div><div class="st">4 · Verify<br>sandbox tests</div><div class="st">5 · Commit<br>keep the fix</div></div>
+  <div class="card"><h3>Source · suspiciousness heat-map</h3><div class="tabs" id="tabs"></div><pre class="code" id="code"></pre></div>
+  <div class="card diff"><h3>Verified patch (unified diff)</h3><pre class="code" id="diff"><span class="mu">Run the agent to see the patch.</span></pre></div>
+</div>
+<div>
+  <div class="card"><div class="kpi"><div><b id="k1">–</b><span>failing tests</span></div><div><b id="k2">–</b><span>bugs fixed</span></div><div><b id="k3">–</b><span>candidates verified</span></div><div><b id="k4">–</b><span>seconds</span></div></div></div>
+  <div class="card"><h3>Tests</h3><div id="tests" class="feed" style="max-height:170px"></div></div>
+  <div class="card"><h3>Agent trace</h3><div id="feed" class="feed"></div></div>
+</div>
+</main>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+let SRC={},HEAT={},cur="",fixedN=0;
+async function load(sel){const r=await (await fetch("/api/projects")).json();$("#model").textContent="brain: "+r.model;
+ $("#proj").innerHTML=r.examples.map(x=>`<option value="example/${x}">example · ${x}</option>`).join("")+r.uploads.map(x=>`<option value="upload/${x}">upload · ${x}</option>`).join("");if(sel)$("#proj").value=sel;showSrc()}
+async function showSrc(){SRC=await (await fetch("/api/source/"+$("#proj").value)).json();HEAT={};cur=Object.keys(SRC)[0]||"";tabs();code()}
+function tabs(){$("#tabs").innerHTML=Object.keys(SRC).filter(f=>!f.endsWith("__init__.py")).map(f=>`<span class="tab ${f===cur?"on":""}" data-f="${f}">${f}</span>`).join("")}
+$("#tabs").onclick=e=>{if(e.target.dataset.f){cur=e.target.dataset.f;tabs();code()}};
+function code(){const L=(SRC[cur]||"").split("\n");$("#code").innerHTML=L.map((l,i)=>{const h=HEAT[cur+":"+(i+1)]||0;return `<span class="ln" style="background:rgba(248,81,73,${h*0.55})"><i>${i+1}</i>${esc(l)}</span>`}).join("")}
+const step=n=>[...document.querySelectorAll(".st")].forEach((s,i)=>{s.className="st"+(i<n?" done":i===n?" on":"")});
+const feed=h=>{$("#feed").insertAdjacentHTML("beforeend",`<div class="ev">${h}</div>`);$("#feed").scrollTop=1e9};
+$("#proj").onchange=showSrc;
+$("#zip").onchange=async e=>{const f=e.target.files[0];if(!f)return;const fd=new FormData();fd.append("file",f);const r=await fetch("/api/upload",{method:"POST",body:fd});const j=await r.json();if(!r.ok)return alert(j.detail);load("upload/"+j.name)};
+$("#go").onclick=()=>{$("#go").disabled=true;$("#feed").innerHTML="";$("#tests").innerHTML="";$("#diff").textContent="";HEAT={};fixedN=0;code();
+ const es=new EventSource("/api/fix/"+$("#proj").value);
+ es.onmessage=m=>{const e=JSON.parse(m.data);
+  if(e.type==="observe"){step(1);$("#k1").textContent=e.failed;$("#tests").innerHTML=e.failures.map(f=>`<div class="ev fail">✗ ${esc(f.name)}<br><span class="mu">${esc(f.error)}</span></div>`).join("")+`<div class="ev pass">✓ ${e.passed} passing</div>`;feed(`👁 Observed <b>${e.failed}</b> failing / ${e.passed} passing tests`)}
+  else if(e.type==="localise"){step(2);HEAT={};const mx=Math.max(...e.ranking.map(r=>r.score),.01);e.ranking.forEach(r=>HEAT[r.file+":"+r.line]=r.score/mx);if(e.ranking[0]){cur=e.ranking[0].file;tabs()}code();feed(`🎯 Round ${e.round}: top suspect <code>${esc(e.ranking[0]?.file)}:${e.ranking[0]?.line}</code> (Ochiai ${e.ranking[0]?.score})`)}
+  else if(e.type==="hypothesis"){step(3);if(e.accepted)feed(`🧪 ${e.source==="llm"?"LLM":"search"} candidate <code>${esc(e.reason)}</code> at line ${e.line} → <span class="pass">verified, fixes ${e.fixed.length}</span>`)}
+  else if(e.type==="commit"){step(4);fixedN++;$("#k2").textContent=fixedN;feed(`✅ <b>Committed</b> ${esc(e.patch.file)}:${e.patch.line}<br><span class="fail">- ${esc(e.patch.before.trim())}</span><br><span class="pass">+ ${esc(e.patch.after.trim())}</span>`)}
+  else if(e.type==="done"||e.type==="error"){es.close();step(5);$("#go").disabled=false;$("#k3").textContent=e.tried??"–";$("#k4").textContent=e.seconds??"–";
+   feed(`<b class="${e.success?"pass":"fail"}">${esc(e.text)}</b>`);
+   if(e.diff)$("#diff").innerHTML=e.diff.split("\n").map(l=>`<span class="ln ${l.startsWith("+++")||l.startsWith("---")||l.startsWith("@@")?"hd":l.startsWith("+")?"add":l.startsWith("-")?"del":""}">${esc(l)}</span>`).join("");
+   if(e.success)$("#tests").insertAdjacentHTML("afterbegin",`<div class="ev pass">✓ all tests pass after the patch</div>`)}}};
+load();
+</script></body></html>

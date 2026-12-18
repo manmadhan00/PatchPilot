@@ -1,0 +1,15 @@
+[project]
+name = "patchpilot"
+version = "1.0.0"
+description = "Autonomous agent that localises, repairs and verifies bugs in Python projects"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27"]
+
+[project.optional-dependencies]
+web = ["fastapi>=0.110", "uvicorn[standard]>=0.29", "python-multipart>=0.0.9"]
+
+[project.scripts]
+patchpilot = "patchpilot.__main__:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
